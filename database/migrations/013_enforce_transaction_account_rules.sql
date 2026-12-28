@@ -10,15 +10,17 @@ DECLARE
 	destination_type     ACCOUNT_TYPE;
 	source_currency      UUID;
 	destination_currency UUID;
-	source_uuid          UUID;
-	destination_uuid     UUID;
+	source_account_id          UUID;
+	destination_account_id     UUID;
+	source_account_user_id UUID;
+	destination_account_user_id UUID;
 	type                 TRANSACTION_TYPE;
 	source_status        TRANSACTION_STATUS;
 	destination_status   TRANSACTION_STATUS;
 
 BEGIN
-	SELECT type, currency_id
-	INTO source_type, source_currency
+	SELECT type, currency_id, user_id
+	INTO source_type, source_currency, source_account_user_id
 	FROM accounts
 	WHERE id = NEW.source_account_id;
 
@@ -28,8 +30,8 @@ BEGIN
 			NEW.source_account_id;
 	END IF;
 
-	SELECT type, currency_id, status
-	INTO destination_type, destination_currency, destination_status
+	SELECT type, currency_id, status, user_id
+	INTO destination_type, destination_currency, destination_status, destination_account_user_id
 	FROM accounts
 	WHERE id = NEW.destination_account_id;
 
@@ -41,6 +43,26 @@ BEGIN
 
 	IF destination_status <> 'OPEN' OR source_status <> 'OPEN' THEN
 		RAISE EXCEPTION 'Both source and destination accounts should be OPEN';
+	END IF;
+
+	IF source_type = 'CUSTOMER' AND NOT EXISTS (
+		SELECT 1
+		FROM users
+		WHERE id = source_account_user_id
+		  AND status = 'ACTIVE'
+	) THEN
+		RAISE EXCEPTION
+			'Source account owner is not active';
+	END IF;
+
+	IF destination_type = 'CUSTOMER' AND NOT EXISTS (
+		SELECT 1
+		FROM users
+		WHERE id = destination_account_user_id
+		  AND status = 'ACTIVE'
+	) THEN
+		RAISE EXCEPTION
+			'Destination account owner is not active';
 	END IF;
 
 	CASE NEW.type
@@ -70,7 +92,7 @@ BEGIN
 				'Exchange requires two customer accounts in different currencies';
 		END IF;
 		WHEN 'REVERSAL' THEN SELECT type, status, source_account_id, destination_account_id
-							 INTO source_type, source_status, source_uuid, destination_uuid
+							 INTO source_type, source_status, source_account_id, destination_account_id
 							 FROM transactions
 							 WHERE id = NEW.reverses_transaction_id;
 
@@ -82,8 +104,8 @@ BEGIN
 								 RAISE EXCEPTION
 									 'Only completed non-reversal transactions can be reversed';
 							 END IF;
-							 IF NEW.source_account_id <> destination_uuid
-								 OR NEW.destination_account_id <> source_uuid THEN
+							 IF NEW.source_account_id <> destination_account_id
+								 OR NEW.destination_account_id <> source_account_id THEN
 								 RAISE EXCEPTION
 									 'Reversal account must be the reverse of the original transaction accounts';
 							 END IF;
